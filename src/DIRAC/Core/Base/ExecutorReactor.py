@@ -24,6 +24,7 @@ import time
 import threading
 from DIRAC import S_OK, S_ERROR, gLogger
 from DIRAC.Core.DISET.MessageClient import MessageClient
+from DIRAC.Core.DISET.private.MessageBroker import setGlobalMessageBrokerMaxThreads
 from DIRAC.ConfigurationSystem.Client import PathFinder
 from DIRAC.Core.Base.private.ModuleLoader import ModuleLoader
 
@@ -58,6 +59,7 @@ class ExecutorReactor:
             self.__mindName = mindName
             self.__modules = {}
             self.__maxTasks = 1
+            self.__maxThreads = 0
             self.__reconnectSleep = 1
             self.__reconnectRetries = 10
             self.__extraArgs = {}
@@ -68,9 +70,16 @@ class ExecutorReactor:
         def updateMaxTasks(self, mt):
             self.__maxTasks = max(self.__maxTasks, mt)
 
+        def getMaxTasks(self):
+            return self.__maxTasks
+
+        def getMaxThreads(self):
+            return self.__maxThreads
+
         def addModule(self, name, exeClass):
             self.__modules[name] = exeClass
             self.__maxTasks = max(self.__maxTasks, exeClass.ex_getOption("MaxTasks", 0))
+            self.__maxThreads = max(self.__maxThreads, exeClass.ex_getOption("MaxThreads", 0))
             self.__reconnectSleep = max(self.__reconnectSleep, exeClass.ex_getOption("ReconnectSleep", 0))
             self.__reconnectRetries = max(self.__reconnectRetries, exeClass.ex_getOption("ReconnectRetries", 0))
             self.__extraArgs[name] = exeClass.ex_getExtraArguments()
@@ -225,6 +234,7 @@ class ExecutorReactor:
                 self.__minds[mind] = self.MindCluster(mind, self.__aliveLock)
             mc = self.__minds[mind]
             mc.addModule(name, exeClass)
+        self.__configureMessageThreads()
         for mindName in self.__minds:
             gLogger.info(f"Trying to connect to {mindName}")
             result = self.__minds[mindName].connect()
@@ -232,3 +242,24 @@ class ExecutorReactor:
                 return result
         self.__aliveLock.lockUntilAllDead()
         return S_OK()
+
+    def __configureMessageThreads(self):
+        """Limit the number of threads processing the messages from the minds, if MaxThreads is set.
+
+        The tasks are processed in the threads of the global message broker, which can grow up to 100
+        threads by default and never shrinks. Many caches are per thread (e.g. StorageElements,
+        MySQL connections), so many threads mean a lot of memory.
+        """
+        maxThreads = max((mind.getMaxThreads() for mind in self.__minds.values()), default=0)
+        if not maxThreads:
+            return
+        # Every task being processed uses a thread, keep a few for the other messages (e.g. disconnections)
+        minThreads = sum(mind.getMaxTasks() for mind in self.__minds.values()) + 2
+        if maxThreads < minThreads:
+            gLogger.warn("MaxThreads is lower than the number of tasks to process, increasing it", minThreads)
+            maxThreads = minThreads
+        result = setGlobalMessageBrokerMaxThreads(maxThreads)
+        if not result["OK"]:
+            gLogger.warn("Cannot limit the number of threads", result["Message"])
+            return
+        gLogger.info("Maximum number of threads to process tasks", maxThreads)

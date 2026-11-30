@@ -11,9 +11,12 @@ from DIRAC.Core.DISET.private.TransportPool import getGlobalTransportPool
 from DIRAC.Core.Utilities.ReturnValues import isReturnStructure
 from DIRAC.Core.DISET.private.MessageFactory import MessageFactory, DummyMessage
 
+# Default maximum number of threads used to process the incoming messages
+DEFAULT_MAX_THREADS = 100
+
 
 class MessageBroker:
-    def __init__(self, name, transportPool=None, threadPool=None):
+    def __init__(self, name, transportPool=None, threadPool=None, maxThreads=DEFAULT_MAX_THREADS):
         self.__name = name
         self.__messageTransports = {}
         self.__msgCounter = 0
@@ -30,7 +33,7 @@ class MessageBroker:
             transportPool = getGlobalTransportPool()
         self.__trPool = transportPool
         if not threadPool:
-            threadPool = ThreadPoolExecutor(100)
+            threadPool = ThreadPoolExecutor(maxThreads)
         self.__threadPool = threadPool
         self.__listeningForMessages = False
         self.__listenThread = None
@@ -435,10 +438,27 @@ class MessageSender:
 
 
 gMessageBroker = False
+gMessageBrokerMaxThreads = DEFAULT_MAX_THREADS
+
+
+def setGlobalMessageBrokerMaxThreads(maxThreads):
+    """Set the maximum number of threads the global message broker uses to process incoming messages.
+
+    It has to be called before the global message broker is created, i.e. before the first MessageClient.
+
+    :param int maxThreads: maximum number of threads
+    """
+    global gMessageBrokerMaxThreads
+    if gMessageBroker:
+        return S_ERROR("The global message broker already exists, its number of threads cannot be changed")
+    gMessageBrokerMaxThreads = maxThreads
+    return S_OK()
 
 
 def getGlobalMessageBroker():
     global gMessageBroker
     if not gMessageBroker:
-        gMessageBroker = MessageBroker("GlobalMessageBroker", transportPool=getGlobalTransportPool())
+        gMessageBroker = MessageBroker(
+            "GlobalMessageBroker", transportPool=getGlobalTransportPool(), maxThreads=gMessageBrokerMaxThreads
+        )
     return gMessageBroker
