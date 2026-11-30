@@ -44,7 +44,9 @@ class OptimizerExecutor(ExecutorModule):
 
     def processTask(self, jid, jobState):
         self.__jobData.jobState = jobState
-        self.__jobData.jobLog = self.log.getSubLogger(f"{self.ex_optimizerName()}/JID_{jid}")
+        # A local sub logger is not registered anywhere, so it is freed with the task:
+        # a regular sub logger per job would be kept forever (one per job and optimizer)
+        self.__jobData.jobLog = self.log.getLocalSubLogger(f"{self.ex_optimizerName()}/JID_{jid}")
         try:
             self.jobLog.info("Processing")
             optResult = self.optimizeJob(jid, jobState)

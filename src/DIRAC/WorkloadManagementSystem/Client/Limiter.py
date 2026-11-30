@@ -118,8 +118,9 @@ class Limiter:
             self.jobDB = JobDB()
 
         if pilotRef:
-            self.log = gLogger.getSubLogger(f"[{pilotRef}]{self.__class__.__name__}")
-            self.jobDB.log = gLogger.getSubLogger(f"[{pilotRef}]{self.__class__.__name__}")
+            # Local sub loggers, as for the Matcher: a regular sub logger per pilot would be kept forever
+            self.log = gLogger.getLocalSubLogger(f"[{pilotRef}]{self.__class__.__name__}")
+            self.jobDB.log = gLogger.getLocalSubLogger(f"[{pilotRef}]{self.__class__.__name__}")
         else:
             self.log = gLogger.getSubLogger(self.__class__.__name__)
 

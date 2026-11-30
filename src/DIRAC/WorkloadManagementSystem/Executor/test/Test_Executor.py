@@ -2,10 +2,12 @@
 
 # pylint: disable=protected-access, missing-docstring
 
+import logging
+import threading
 from unittest.mock import MagicMock
 import pytest
 
-from DIRAC import gLogger
+from DIRAC import S_OK, gLogger
 
 from DIRAC.WorkloadManagementSystem.Client.JobState.CachedJobState import CachedJobState
 from DIRAC.WorkloadManagementSystem.Client.JobState.JobManifest import JobManifest
@@ -13,6 +15,7 @@ from DIRAC.WorkloadManagementSystem.Client.JobState.JobManifest import JobManife
 # sut
 from DIRAC.WorkloadManagementSystem.Executor.JobScheduling import JobScheduling
 from DIRAC.WorkloadManagementSystem.Executor.InputData import InputData
+from DIRAC.WorkloadManagementSystem.Executor.Base.OptimizerExecutor import OptimizerExecutor
 
 mockNone = MagicMock()
 mockNone.return_value = None
@@ -188,3 +191,31 @@ def test__getSiteCandidates(mocker, okReplicas, getSitesForSE_RV, storageGetStat
     assert res["OK"] is expectedRes
     if res["OK"]:
         assert res["Value"] == expectedValue
+
+
+# OptimizerExecutor
+
+
+class _DummyOptimizer(OptimizerExecutor):
+    def optimizeJob(self, jid, jobState):
+        self.jobLog.info("Optimizing", str(jid))
+        return S_OK()
+
+
+def test_processTask_does_not_keep_a_logger_per_job():
+    """Processing jobs must not register one logger per job (they are never freed)"""
+    _DummyOptimizer._OptimizerExecutor__jobData = threading.local()
+    _DummyOptimizer._OptimizerExecutor__optimizerName = "Dummy"
+    optimizer = _DummyOptimizer.__new__(_DummyOptimizer)
+    optimizer.log = gLogger.getSubLogger("DummyOptimizer")
+    manifest = MagicMock()
+    manifest.isDirty.return_value = False
+    jobState = MagicMock()
+    jobState.getManifest.return_value = S_OK(manifest)
+
+    nLoggers = len(logging.Logger.manager.loggerDict)
+    nChildren = len(optimizer.log._children)
+    for jid in range(100):
+        assert optimizer.processTask(jid, jobState)["OK"]
+    assert len(logging.Logger.manager.loggerDict) == nLoggers
+    assert len(optimizer.log._children) == nChildren
