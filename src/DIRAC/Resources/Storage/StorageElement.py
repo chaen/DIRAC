@@ -41,6 +41,18 @@ DEFAULT_OCCUPANCY_FILE = "occupancy.json"
 
 sLog = gLogger.getSubLogger(__name__)
 
+# Status of an SE that could not be instantiated
+INVALID_SE_STATUS = {
+    "Read": False,
+    "Write": False,
+    "Remove": False,
+    "Check": False,
+    "DiskSE": False,
+    "TapeSE": False,
+    "TotalCapacityTB": -1,
+    "DiskCacheTB": -1,
+}
+
 
 class StorageElementCache:
     """
@@ -48,8 +60,43 @@ class StorageElementCache:
     It keeps one instance per tuple (thread ID, seName, protocolSections, VO, proxy )
     """
 
+    # How long the status of an SE is cached by getSEStatus
+    STATUS_CACHE_LIFETIME = 300
+
     def __init__(self):
         self.seCache = DictCache()
+        self.statusCache = DictCache()
+
+    def getSEStatus(self, name, vo=None):
+        """Return the :py:meth:`StorageElementItem.status` dictionary of an SE, cached for all threads.
+
+        Use it instead of ``StorageElement(name).status()`` when only the status is needed.
+        StorageElement objects are cached per thread and per proxy, because their plugins
+        (e.g. gfal2 contexts) cannot be shared, and each of them creates one plugin per protocol.
+        Looking at the status of SEs from many threads (e.g. in an executor) would hence create
+        and keep many plugins only to read a few options.
+        Here the status is cached by SE and VO only, and the StorageElement needed to compute it
+        is not kept.
+
+        :param str name: SE name
+        :param str vo: VO (default: the one of the proxy)
+
+        :return: status dictionary, see :py:meth:`StorageElementItem.status`
+        """
+        if not vo:
+            result = getVOfromProxyGroup()
+            if not result["OK"]:
+                sLog.error("Cannot get the VO to determine the SE status", f"{name}: {result['Message']}")
+                return dict(INVALID_SE_STATUS)
+            vo = result["Value"]
+
+        cacheKey = (name, vo)
+        status = self.statusCache.get(cacheKey)
+        if status is None:
+            status = StorageElementItem(name, vo=vo).status()
+            self.statusCache.add(cacheKey, self.STATUS_CACHE_LIFETIME, status)
+        # Return a copy so that the cached value cannot be modified
+        return dict(status)
 
     def __call__(self, name, protocolSections=None, vo=None, hideExceptions=False):
         self.seCache.purgeExpired(expiredInSeconds=60)
@@ -535,15 +582,7 @@ class StorageElementItem:
 
         retDict = {}
         if not self.valid:
-            retDict["Read"] = False
-            retDict["Write"] = False
-            retDict["Remove"] = False
-            retDict["Check"] = False
-            retDict["DiskSE"] = False
-            retDict["TapeSE"] = False
-            retDict["TotalCapacityTB"] = -1
-            retDict["DiskCacheTB"] = -1
-            return retDict
+            return dict(INVALID_SE_STATUS)
 
         # If nothing is defined in the CS Access is allowed
         # If something is defined, then it must be set to Active

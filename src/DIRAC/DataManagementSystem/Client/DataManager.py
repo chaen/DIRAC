@@ -1670,7 +1670,7 @@ class DataManager:
 
     def __checkSEStatus(self, se, status="Read"):
         """returns the value of a certain SE status flag (access or other)"""
-        return StorageElement(se, vo=self.voName).status().get(status, False)
+        return StorageElement.getSEStatus(se, vo=self.voName).get(status, False)
 
     def getReplicas(
         self, lfns, allStatus=True, getUrl=True, diskOnly=False, preferDisk=False, active=False, protocol=None
